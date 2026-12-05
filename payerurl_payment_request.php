@@ -1,119 +1,130 @@
 <?php
 /**
- * unique order ID, this order number must be unique.
+ * Unique order ID. This order number must be unique.
  */
-$invoiceid = floor(microtime(true) * 1000);
- 
+$invoiceid = (string)floor(microtime(true) * 1000);
+
 /**
- * Order Total Amount
+ * Order total amount
  */
-$amount = 120.00;  //float value
- 
+$amount = 120.00;  // float value
+
 /**
  * Order amount currency
  */
-$currency = 'usd';  // currency in small letter
- 
+$currency = 'usd';  // currency in small letters
+
 /**
  * Billing user info
  */
 $billing_fname = 'First name';
 $billing_lname = 'Last name';
 $billing_email = 'test@email.com';
- 
+
 /**
- * After successful payment customer will redirect to this url.
+ * After a successful payment the customer is redirected to this URL (order received page).
  */
-$redirect_to = 'http://localhost/pt/payerurl_payment_success.php'; //(order receive page)
+$redirect_to = 'https://your-site.com/payerurl_payment_success.php';
 
-
-
- 
 /*****
-**** THIS IS VERY IMPORTANT VARIABLE *******************
- * Response URL/Callback URL our system will only send response to this url
+ **** THIS IS A VERY IMPORTANT VARIABLE ****
+ * Callback URL: PayerURL sends the payment result only to this URL,
+ * a few seconds after the payment is complete.
  *****/
+$notify_url = 'https://your-site.com/payerurl_payment_response.php';
 
-
-//Note: after payment complete our system automatically sent payment detail on this notify_url in few seconds.
-$notify_url = 'https://test.payerurl.com/payerurl_payment_response.php';  //(system will sent payment info in this page)
-
- 
 /**
- * If you user cancel any payment, user will redirect to cancel url
+ * If the customer cancels the payment, they are redirected to this URL (checkout page).
  */
-$cancel_url = 'http://localhost/pt/payerurl_payment_cancel.php'; //(checkout page)
- 
-/**
- * Payerurl API credentials
- * Do not share the credentials
- * Get your API key : https://test.payerurl.com/profile/api-management 
- */
+$cancel_url = 'https://your-site.com/payerurl_payment_cancel.php';
 
-$payerurl_public_key = 'your_payeurl_api_key';  // this credencials open for public
-$payerurl_secret_key = 'your_payeurl_secret_key'; // this credencials open for public
- 
+/**
+ * PayerURL API credentials
+ * KEEP THESE PRIVATE. Never put them in public code, front-end code or a public repository.
+ * Get your API keys: https://dashboard.payerurl.com/profile/api-management
+ */
+$payerurl_public_key = '';
+$payerurl_secret_key = '';
+
+if (trim($payerurl_public_key) === '' || trim($payerurl_secret_key) === '') {
+    exit('PayerURL API keys are not configured.');
+}
+
 /**
  * Order items
  */
 $items = [
     [
-        "name" => str_replace(" ", "_", "Order item name"), // Replace spaces with '_' , no space allowed
-        "qty" =>  (string) '10', // integer
-        "price" =>  (string) '12.00', // float value
-    ]
+        'name'  => str_replace(' ', '_', 'Order item name'), // spaces are not allowed, use '_'
+        'qty'   => (string)'10',     // integer
+        'price' => (string)'12.00',  // float value
+    ],
 ];
- 
+
 /**
  * API params
  */
 $args = [
-    'order_id' => $invoiceid,  // must be unique
-    'amount' => $amount, //float value
-    'items' => $items, 
-    'currency' => strtolower(trim((string) $currency)),  // currency in small letter
+    'order_id'      => $invoiceid,  // must be unique
+    'amount'        => $amount,     // float value
+    'items'         => $items,
+    'currency'      => strtolower(trim((string)$currency)),
     'billing_fname' => $billing_fname,
     'billing_lname' => $billing_lname,
     'billing_email' => $billing_email,
-    'redirect_to' => $redirect_to,  //After successful payment customer will redirect to this url.(order receive page)
-    'notify_url' => $notify_url,  // PayerURL will send a callback to this URL once the payment is successfully completed.
-    'cancel_url' => $cancel_url,  //If you user cancel any payment, user will redirect to cancel url.(checkout page)
-    'type' => 'php',
+    'redirect_to'   => $redirect_to,  // order received page
+    'notify_url'    => $notify_url,   // PayerURL sends the callback here
+    'cancel_url'    => $cancel_url,   // checkout page
+    'type'          => 'php',
 ];
- 
+
 /**
  * Generate signature
  */
 ksort($args);
-$args = http_build_query($args);
+$args      = http_build_query($args);
 $signature = hash_hmac('sha256', $args, $payerurl_secret_key);
-$authStr = base64_encode(sprintf('%s:%s', $payerurl_public_key, $signature));
- 
+$authStr   = base64_encode(sprintf('%s:%s', $payerurl_public_key, $signature));
+
 /**
- * Send API response
+ * Send API request
  */
 $ch = curl_init();
-curl_setopt($ch, CURLOPT_URL, 'https://api-v2.payerurl.com/api/payment');
-curl_setopt($ch, CURLOPT_POST, TRUE);
-curl_setopt($ch, CURLOPT_HEADER, FALSE);
-curl_setopt($ch, CURLOPT_RETURNTRANSFER, TRUE);
-curl_setopt($ch, CURLOPT_POSTFIELDS, $args);
-curl_setopt($ch, CURLOPT_HTTPHEADER, [
-    'Content-Type:application/x-www-form-urlencoded;charset=UTF-8',
-    'Authorization:' . sprintf('Bearer %s', $authStr),
+curl_setopt_array($ch, [
+    CURLOPT_URL            => 'https://api-v2.payerurl.com/api/payment',
+    CURLOPT_POST           => true,
+    CURLOPT_HEADER         => false,
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_POSTFIELDS     => $args,
+    CURLOPT_CONNECTTIMEOUT => 10,
+    CURLOPT_TIMEOUT        => 30,
+    CURLOPT_SSL_VERIFYPEER => true,
+    CURLOPT_SSL_VERIFYHOST => 2,
+    CURLOPT_HTTPHEADER     => [
+        'Content-Type: application/x-www-form-urlencoded;charset=UTF-8',
+        'Authorization: ' . sprintf('Bearer %s', $authStr),
+    ],
 ]);
- 
+
 $response = curl_exec($ch);
-$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+$httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
 curl_close($ch);
- 
-$response = json_decode($response);
- 
+
+$response = ($response === false) ? null : json_decode($response);
+
 /**
- * Redirect user to payerurl payment page
+ * Redirect the customer to the PayerURL payment page (only https://*.payerurl.com).
  */
-if ($httpCode === 200 && isset($response->redirectTO) && !empty($response->redirectTO)) {
-    header('Location: ' . $response->redirectTO);
+if ($httpCode === 200 && !empty($response->redirectTO)) {
+    $parts = parse_url((string)$response->redirectTO);
+    $host  = strtolower($parts['host'] ?? '');
+
+    if (($parts['scheme'] ?? '') === 'https'
+        && ($host === 'payerurl.com' || substr($host, -strlen('.payerurl.com')) === '.payerurl.com')) {
+        header('Location: ' . $response->redirectTO);
+        exit();
+    }
 }
+
+echo 'Payment could not be started: ' . htmlspecialchars($response->message ?? 'unknown error', ENT_QUOTES, 'UTF-8');
 exit();
-?>
