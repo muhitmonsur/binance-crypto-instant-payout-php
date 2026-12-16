@@ -2,7 +2,7 @@
 
 Send a payment request to PayerURL and redirect the customer to the checkout page.
 
-> Get your API keys: https://dash.payerurl.com/profile/api-management
+> Get your API keys: https://dash.payerurl.com/
 
 ---
 
