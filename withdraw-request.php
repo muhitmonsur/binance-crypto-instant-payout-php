@@ -30,6 +30,14 @@ $params = [
     'rcvr_email'   => 'test@email.com', // Customer email in your system
 ];
 
+// ── Refuse to run without real API keys ────────────────────────
+foreach ([PAYERURL_PUBLIC_KEY, PAYERURL_SECRET_KEY] as $key) {
+    $key = trim((string)$key);
+    if ($key === '' || stripos($key, 'your') === 0) {
+        die('Error: PayerURL API keys are not configured.');
+    }
+}
+
 // ── Send Request ───────────────────────────────────────────────
 $response = sendWithdrawRequest($params, PAYERURL_PUBLIC_KEY, PAYERURL_SECRET_KEY);
 
