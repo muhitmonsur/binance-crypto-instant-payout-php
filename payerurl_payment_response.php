@@ -6,7 +6,8 @@
  * Put this file at the notify_url you send in the payment request.
  *
  * Security:
- *  - Every callback is rejected while the keys are empty or still the placeholders.
+ *  - Every callback is rejected while either key is empty or still a placeholder,
+ *    so nobody can sign a fake callback with an empty key.
  *  - The public key and the HMAC signature are both checked (hash_equals).
  *  - Nothing is logged inside the web root, and keys are never logged.
  *  - In "YOUR CODE HERE", only update an order that is unpaid, was placed with
@@ -16,9 +17,20 @@
 /**
  * PayerURL API credentials (keep these private, never commit them publicly)
  * Get your API keys: https://dashboard.payerurl.com/profile/api-management
+ *
+ * Leave these empty to read them from the PAYERURL_PUBLIC_KEY and
+ * PAYERURL_SECRET_KEY environment variables. While either key is missing,
+ * every callback is rejected with HTTP 403.
  */
 $payerurl_public_key = '';
 $payerurl_secret_key = '';
+
+if (trim($payerurl_public_key) === '') {
+    $payerurl_public_key = (string)getenv('PAYERURL_PUBLIC_KEY');
+}
+if (trim($payerurl_secret_key) === '') {
+    $payerurl_secret_key = (string)getenv('PAYERURL_SECRET_KEY');
+}
 
 /**
  * Log folder OUTSIDE the web root (not reachable from a browser).
@@ -171,8 +183,24 @@ if ($order_id === '') {
 
 if ($status_code === 20000) {
     /////////////  YOUR CODE HERE   ///////////////////////////
-    // Cancel the order ONLY if it is still unpaid and was placed with PayerURL.
-    // Never cancel an order that is already paid.
+    //
+    // Cancel the order ONLY if:
+    //  1. The order exists and was placed with PayerURL as the payment method.
+    //  2. The order is still unpaid. Never cancel a paid, shipped or
+    //     completed order, or an order paid with another payment method.
+    //
+    // Example:
+    //
+    // $order = find_order($order_id);
+    // if (!$order || $order['payment_method'] !== 'payerurl') {
+    //     payerurl_respond(2050, 'Order not found');
+    // }
+    // if ($order['status'] !== 'unpaid') {
+    //     payerurl_respond(2040, 'Order already processed');
+    // }
+    // cancel_order($order_id);
+    //
+    ///////////// YOUR CODE HERE ///////////////////////////
     payerurl_log("Order $order_id cancelled by PayerURL");
     payerurl_respond(20000, 'Order Cancelled');
 }

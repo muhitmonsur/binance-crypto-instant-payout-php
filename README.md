@@ -234,20 +234,25 @@ PayerURL sends a `POST` request to your `notify_url` after every payment attempt
 ## How It Works
 
 1. PayerURL POSTs payment data to your `notify_url`
-2. Your script verifies the public key and HMAC signature
-3. If everything checks out → update your order and return `2040`
-4. If anything fails → return the appropriate error code
+2. If either API key is empty or still a placeholder, the script rejects the request with HTTP 403 (`Gateway not configured`)
+3. Your script verifies the public key and HMAC signature
+4. If everything checks out, check the order in your database, update it and return `2040`
+5. If anything fails, return the appropriate error code
 
 ---
 
 ## Setup
 
-Copy `payerurl_payment_response.php` to your server and set your API keys:
+Copy `payerurl_payment_response.php` to your server and set your API keys, either in the file:
 
 ```php
 $payerurl_public_key = 'your_public_key';
 $payerurl_secret_key = 'your_secret_key';
 ```
+
+or, preferably, leave both empty in the file and set the `PAYERURL_PUBLIC_KEY` and `PAYERURL_SECRET_KEY` environment variables. The script reads them automatically.
+
+> 🔒 Until both keys are set, the callback rejects **every** request with HTTP 403. It never verifies a signature against an empty key, so a store that has not saved its credentials cannot be sent a forged "paid" or "cancelled" callback.
 
 > ⚠️ Your `notify_url` must be a **publicly accessible HTTPS URL**. Localhost will not receive callbacks.
 
@@ -297,7 +302,7 @@ Authorization: Bearer <base64(public_key:signature)>
 authStr = <base64(public_key:signature)>
 ```
 
-After decoding, the script:
+Before decoding anything, the script checks that both of your keys are configured. After decoding, it:
 1. Checks `public_key` matches your stored key
 2. Rebuilds the HMAC-SHA256 signature from POST data
 3. Compares it with the received signature using `hash_equals()`
@@ -310,7 +315,10 @@ Your script must return a JSON response so PayerURL knows the result:
 
 | Status | Message                  | When to Return                         |
 |--------|--------------------------|----------------------------------------|
-| `2040` | Order data (success)     | Signature verified, order updated      |
+| `2040` | Order updated successfully | Signature verified, order updated    |
+| `2030` | Gateway not configured   | Public or secret key is empty (HTTP 403) |
+| `2030` | Method not allowed       | Request is not a `POST` (HTTP 405)     |
+| `2030` | Credentials no match     | Authorization missing or malformed     |
 | `2030` | Public key doesn't match | Public key mismatch                    |
 | `2030` | Signature not matched    | HMAC verification failed               |
 | `2050` | Transaction ID not found | `transaction_id` missing from POST     |
@@ -323,17 +331,7 @@ Your script must return a JSON response so PayerURL knows the result:
 ```json
 {
   "status": 2040,
-  "message": {
-    "order_id": "1001",
-    "transaction_id": "TXN-abc123",
-    "ext_transaction_id": "0xabc...",
-    "status_code": "200",
-    "confirm_rcv_amnt": "120.00",
-    "confirm_rcv_amnt_curr": "usd",
-    "coin_rcv_amnt": "120.00",
-    "coin_rcv_amnt_curr": "USDT",
-    "txn_time": "2024-01-01 12:00:00"
-  }
+  "message": "Order updated successfully"
 }
 ```
 
@@ -341,46 +339,68 @@ Your script must return a JSON response so PayerURL knows the result:
 
 ## Where to Add Your Logic
 
-Find the `YOUR CODE HERE` comment after the final security check and update your order there:
+There are two `YOUR CODE HERE` blocks, one for cancelled payments (`status_code` `20000`) and one for successful payments (`200`). Both run only after every security check has passed. A valid signature proves the callback came from PayerURL, but you must still check the order itself before changing it:
 
 ```php
-// ✅ All security checks passed at this point
-$data = ['status' => 2040, 'message' => $GETDATA];
+$order = find_order($order_id);
 
-// YOUR CODE HERE — e.g.:
-// DB::update('orders', ['status' => 'paid'], ['id' => $GETDATA['order_id']]);
-// sendConfirmationEmail($GETDATA['billing_email']);
+// Only act on orders that were placed with PayerURL
+if (!$order || $order['payment_method'] !== 'payerurl') {
+    payerurl_respond(2050, 'Order not found');
+}
 
-header('Content-Type: application/json; charset=utf-8');
-echo json_encode($data);
-exit();
+// Never change an order that is already paid (or cancelled)
+if ($order['status'] !== 'unpaid') {
+    payerurl_respond(2040, 'Order already processed');
+}
+
+// For a payment: check the amount and that the transaction ID is new
+if ($amount + 0.00001 < (float)$order['total']) {
+    payerurl_respond(2050, 'Amount is less than order total');
+}
+if (transaction_exists($transaction_id)) {
+    payerurl_respond(2040, 'Duplicate transaction');
+}
+
+mark_order_paid($order_id, $transaction_id, $amount);   // or cancel_order($order_id)
 ```
 
 ---
 
 ## Logging
 
-The script automatically logs all callback data to `payerurl.log` in the same directory:
+The script logs accepted and rejected callbacks (never your keys) to `payerurl.log` in a `payerurl_private` folder **one level above** the script, so the log is not reachable from a browser:
 
 ```php
-$fh = fopen('payerurl.log', 'a');
-fwrite($fh, json_encode($data));
-fclose($fh);
+$payerurl_log_dir = dirname(__DIR__) . '/payerurl_private';
 ```
 
-You can change the filename or path to suit your setup.
+Change `$payerurl_log_dir` to any folder outside your web root.
 
 ---
 
 ## Security Checklist
 
+- [x] Every callback rejected while either API key is empty or a placeholder
+- [x] `POST` only
 - [x] Public key verified before processing
 - [x] HMAC-SHA256 signature verified with `hash_equals()` (timing-safe)
 - [x] `transaction_id` and `order_id` presence validated
 - [x] `status_code` checked before fulfilling order
-- [ ] Check that `order_id` exists in **your** database
-- [ ] Check that the order has not already been marked as paid (prevent replay)
+- [ ] Check that `order_id` exists in **your** database and was placed with PayerURL
+- [ ] Check that the order has not already been marked as paid or cancelled (never cancel a paid order)
 - [ ] Validate `confirm_rcv_amnt` matches your expected order amount
+- [ ] Reject a `transaction_id` you have already processed (prevent replay)
+
+---
+
+## Security Changelog
+
+**2026-12-16 — Forged callbacks when API keys are not configured (CVSS 5.3, Medium)**
+
+The callback handler previously verified the signature against whatever keys were set, including empty ones. On a site that had not configured its keys, anyone could sign a callback with an empty key and mark an order as paid or cancel any order. The handler now rejects every callback with HTTP 403 until both keys are set, the cancel path documents the same order checks as the payment path, and `withdraw-request.php` refuses to run with empty or placeholder keys.
+
+Credit: reported by **Naoki Kawahigashi** (via WPScan).
 
 
 
@@ -418,6 +438,8 @@ Open `withdraw-request.php` and update the constants at the top:
 const PAYERURL_PUBLIC_KEY = 'your_public_key_here';
 const PAYERURL_SECRET_KEY = 'your_secret_key_here';
 ```
+
+> The script stops with `PayerURL API keys are not configured.` until you replace both placeholders with real keys.
 
 > Your keys are available in your PayerURL merchant dashboard.
 
